@@ -1,0 +1,61 @@
+# Publishes a copy of funground-run.github.io, the site sketches run on, as the test runner (this organisation's Pages).
+# It needs no key: everything it reads is public, and it writes only to its own Pages.
+name: Test runner
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "31 */3 * * *"      # every three hours, ten minutes before the test website
+  workflow_dispatch:
+    inputs:
+      run:
+        description: "funground-run.github.io: branch, tag or commit"
+        default: main
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  RUN_REF: ${{ inputs.run || 'main' }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out the test tools
+        uses: actions/checkout@v7
+        with:
+          path: test-tools
+
+      - name: Check out the runner's site
+        uses: actions/checkout@v7
+        with:
+          repository: funground-run/funground-run.github.io
+          ref: ${{ env.RUN_REF }}
+          path: run
+
+      - name: Make it the test copy
+        run: |
+          jq -n --arg r "$RUN_REF" --arg c "$(git -C run rev-parse HEAD)" --arg built "$(date -u +%FT%TZ)" \
+            '{built: $built, commits: {run: {ref: $r, commit: $c}}}' > version.json
+          rm -rf run/.git
+          python3 test-tools/tools/make_test_copy.py run --version version.json --part runner
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: run
+
+      - name: Deploy to this organisation's Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
